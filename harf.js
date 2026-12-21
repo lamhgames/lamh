@@ -436,6 +436,7 @@
       } else {
         inst.mid.innerHTML = "";
       }
+      inst.mid.style.display = inst.mid.children.length ? "flex" : "none";
       inst.mid.querySelectorAll("[data-act]").forEach(function (b) {
         b.addEventListener("click", function (e) {
           e.preventDefault();
