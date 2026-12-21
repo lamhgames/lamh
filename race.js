@@ -319,6 +319,20 @@
     return true;
   }
 
+  /* لاعب خرج من الغرفة: بنشيل عربيته. لو فضل أقل من اتنين، السباق بيخلص. */
+  function drop(g, id) {
+    if (!g || !g.cars) return false;
+    var n = g.cars.length;
+    g.cars = g.cars.filter(function (c) { return c.id !== id; });
+    if (g.cars.length === n) return false;
+    if (g.cars.length < 2 && g.phase !== "done") {
+      g.phase = "done";
+      g.winner = g.cars[0] ? g.cars[0].id : null;
+      g.order = g.cars.map(function (c) { return c.id; });
+    }
+    return true;
+  }
+
   function pub(g) {
     return {
       type: "race", phase: g.phase, cd: g.cd, laps: g.laps, t: g.t,
@@ -488,6 +502,18 @@
     window.addEventListener("keyup", function (e) {
       if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "a" || e.key === "d") steerOff();
     });
+    inst.mid.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest("[data-act]") : null;
+      if (!b) return;
+      // مهم: الغرفة كمان بتسمع أي [data-act] جوه الشاشة (عشان أزرار اللوبي).
+      // من غير stopPropagation، دوسة «يلا نبدأ» كانت بتوصل للغرفة تعيد تشغيل
+      // اللعبة من الأول بدل ما تبدأ الجولة.
+      e.preventDefault();
+      e.stopPropagation();
+      var act = b.getAttribute("data-act");
+      if (act === "again") { if (inst.ctx.restart) inst.ctx.restart(); }
+      else if (inst.ctx.pickGame) inst.ctx.pickGame();
+    });
     root.__rc = inst;
     return inst;
   }
@@ -582,8 +608,31 @@
     g2.restore();
   }
 
+  function smooth(inst, st, dt) {
+    // بننعّم حركة العربيات بين الحالات اللي بتيجي من المضيف (١١ مرة في
+    // الثانية) عشان الشاشة عند الضيف تبان ٦٠ فريم مش متقطعة.
+    inst.view = inst.view || {};
+    var k = Math.min(1, dt * 14);
+    st.cars.forEach(function (c) {
+      var t = inst.tgt[c.id], v = inst.view[c.id];
+      if (!t) return;
+      if (!v) { inst.view[c.id] = { x: t.x, y: t.y, a: t.a }; return; }
+      v.x += (t.x - v.x) * k;
+      v.y += (t.y - v.y) * k;
+      var d = t.a - v.a;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      v.a += d * k;
+    });
+  }
+
   function draw(inst, st, pd) {
     var cv = inst.canvas, stage = inst.stage;
+    if (!stage || !stage.isConnected) return;
+    var now = (window.performance && performance.now) ? performance.now() : Date.now();
+    var dt = inst.lastDraw ? Math.min(0.1, (now - inst.lastDraw) / 1000) : 0.016;
+    inst.lastDraw = now;
+    smooth(inst, st, dt);
     var w = stage.clientWidth || 360, h = stage.clientHeight || 420;
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
@@ -594,8 +643,16 @@
     g2.clearRect(0, 0, w, h);
     if (!grassPat) grassPat = makeGrass();
 
+    var cars = st.cars.map(function (c) {
+      var v = (inst.view && inst.view[c.id]) || c;
+      return {
+        id: c.id, name: c.name, color: c.color, idx: c.idx, x: v.x, y: v.y, a: v.a,
+        v: c.v, lap: c.lap, place: c.place, boost: c.boost, shield: c.shield,
+        spin: c.spin, off: c.off, fin: c.fin
+      };
+    });
     var meIdx = pd && typeof pd.me === "number" ? pd.me : 0;
-    var me = st.cars[meIdx] || st.cars[0];
+    var me = cars[meIdx] || cars[0];
     var cam = inst.cam;
 
     // الكاميرا: قبل الانطلاق بتشوف التراك كله، وبعدين تتبع عربيتك
@@ -666,7 +723,7 @@
     });
 
     // العربيات (اللي أنا فيها آخر حاجة عشان تبان فوق)
-    st.cars.forEach(function (c) { if (c.idx !== meIdx) drawCar(g2, c, false); });
+    cars.forEach(function (c) { if (c.idx !== meIdx) drawCar(g2, c, false); });
     if (me) drawCar(g2, me, true);
 
     g2.restore();
@@ -683,7 +740,7 @@
     g2.scale(sc, sc);
     g2.strokeStyle = "rgba(255,255,255,.28)"; g2.lineWidth = 26; g2.lineJoin = "round";
     g2.stroke(trackPath());
-    st.cars.forEach(function (c) {
+    cars.forEach(function (c) {
       g2.fillStyle = c.idx === meIdx ? "#8ef0c4" : c.color;
       g2.beginPath(); g2.arc(c.x, c.y, c.idx === meIdx ? 58 : 44, 0, 7); g2.fill();
     });
@@ -693,18 +750,26 @@
   /* ---- تحديث الشاشة ------------------------------------------------------- */
   function render(root, st, pd, ctx) {
     var inst = root.__rc;
-    if (!inst) inst = build(root, ctx || {});
+    if (!inst || !inst.stage || !inst.stage.isConnected) inst = build(root, ctx || {});
     inst.ctx = ctx || inst.ctx || {};
     if (!st || !st.cars || !st.cars.length) return;
 
+    var cars = st.cars.map(function (c) {
+      var v = (inst.view && inst.view[c.id]) || c;
+      return {
+        id: c.id, name: c.name, color: c.color, idx: c.idx, x: v.x, y: v.y, a: v.a,
+        v: c.v, lap: c.lap, place: c.place, boost: c.boost, shield: c.shield,
+        spin: c.spin, off: c.off, fin: c.fin
+      };
+    });
     var meIdx = pd && typeof pd.me === "number" ? pd.me : 0;
-    var me = st.cars[meIdx] || st.cars[0];
+    var me = cars[meIdx] || cars[0];
 
     inst.lapEl.innerHTML = "لفة <b>" + Math.min(st.laps, me.lap + 1) + "</b>/" + st.laps;
     inst.posEl.innerHTML = "المركز <b>" + (me.place || 1) + "</b>/" + st.cars.length;
     inst.spdEl.innerHTML = "<b>" + Math.round(me.v / 6.2) + "</b> كم/س";
 
-    var ok = st.order.join(",");
+    var ok = st.order.join(",") + "|" + st.cars.map(function (c) { return c.lap + (c.fin ? "f" : ""); }).join(",");
     if (ok !== inst.orderKey) {
       inst.orderKey = ok;
       inst.orderEl.innerHTML = st.order.map(function (id, i) {
@@ -755,16 +820,19 @@
             : '<div class="rc-wait">استنى المضيف: يلعب تاني أو يختار لعبة تانية</div>') +
           "</div>";
         inst.mid.style.display = inst.mid.children.length ? "flex" : "none";
-        inst.mid.querySelectorAll("[data-act]").forEach(function (b) {
-          b.addEventListener("click", function (e) {
-            e.preventDefault();
-            if (b.dataset.act === "again") { if (inst.ctx.restart) inst.ctx.restart(); }
-            else if (inst.ctx.pickGame) inst.ctx.pickGame();
-          });
-        });
       } else {
         inst.mid.innerHTML = "";
       }
+    }
+    inst.st = st; inst.pd = pd;
+    inst.tgt = {};
+    st.cars.forEach(function (c) { inst.tgt[c.id] = { x: c.x, y: c.y, a: c.a }; });
+    if (!inst.raf) {
+      inst.raf = requestAnimationFrame(function loop() {
+        if (!inst.stage || !inst.stage.isConnected) { inst.raf = 0; return; }
+        draw(inst, inst.st, inst.pd);
+        inst.raf = requestAnimationFrame(loop);
+      });
     }
     draw(inst, st, pd);
   }
@@ -820,6 +888,7 @@
   window.LamhRace = {
     type: "race", name: "سباق العربيات", icon: "🏎", line: "٢ لـ٦ لاعبين — أول واحد يخلص ٣ لفات يكسب",
     minPlayers: 2, maxPlayers: 6, wantsTicks: true,
-    init: init, action: action, tick: tick, pub: pub, priv: priv, render: render, solo: solo
+    init: init, action: action, tick: tick, pub: pub, priv: priv, render: render, solo: solo, drop: drop,
+    _track: TRACK, _nearest: nearest
   };
 })();
