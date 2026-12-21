@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070b11">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>ألعاب جديدة — لمه</title>
+<link rel="stylesheet" href="main.css?v=2026.12.21-1600">
+<link rel="stylesheet" href="on.css?v=2026.12.21-1600">
+<link rel="stylesheet" href="motion.css?v=2026.12.18-2200">
+<link rel="manifest" href="manifest.json">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="لمه">
+<link rel="apple-touch-icon" href="lamh-touch-icon.png?v=2026.12.18-2200">
+<link rel="icon" type="image/png" sizes="192x192" href="lamh-icon-192.png?v=2026.12.18-2200">
+<link rel="stylesheet" href="mobile.css?v=2026.12.18-2200">
+<link rel="stylesheet" href="fs.css?v=2026.12.19-1230">
+<style>
+  .gm-pick{display:flex;flex-direction:column;gap:8px}
+  .gm-tile{display:flex;align-items:center;gap:12px;padding:14px;border-radius:16px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.03);color:#eef3f8;font:inherit;text-align:start;cursor:pointer}
+  .gm-tile:active{transform:scale(.99)}
+  .gm-tile .ic{font-size:24px}
+  .gm-tile b{display:block;font-size:15px}
+  .gm-tile small{display:block;color:rgba(255,255,255,.5);font-size:11.5px;margin-top:3px}
+  .gm-stage{margin-top:12px}
+  .gm-note{font-size:11.5px;line-height:1.8;color:rgba(255,255,255,.42);margin:10px 0 0}
+  [hidden]{display:none !important}
+</style>
+</head>
+<body class="on-body">
+<div class="on">
+  <header class="on-top">
+    <a class="on-back" href="./" aria-label="رجوع للمعرض">› <span>رجوع</span></a>
+    <div class="on-head"><b>ألعاب جديدة</b><span class="on-pill" id="modePill">تجربة</span></div>
+    <button type="button" class="on-btn on-btn-ghost" id="backBtn" hidden>اختار لعبة</button>
+  </header>
+  <main class="on-main">
+    <div class="on-card" id="picker">
+      <h2>اختار لعبة</h2>
+      <p>التلاتة شغالين لوحدهم دلوقتي (انت + بوتات) لحد ما نركّبهم في الغرف.</p>
+      <div class="gm-pick">
+        <button type="button" class="gm-tile" data-g="race"><span class="ic">🏎</span><span><b>سباق العربيات</b><small>٢ لـ٦ — أول واحد يخلص ٣ لفات يكسب، مع نيترو وزيت ودرع</small></span></button>
+        <button type="button" class="gm-tile" data-g="harf"><span class="ic">🔤</span><span><b>آخر حرف</b><small>٢ لـ٨ — كلمة بتبدأ بآخر حرف، موضوع عشوائي، ٢٠ ثانية، ٣ جولات</small></span></button>
+        <button type="button" class="gm-tile" data-g="tobes"><span class="ic">🚌</span><span><b>توبيس كومبيت</b><small>٢ لـ٨ — حرف عشوائي و٥ خانات في ٣٠ ثانية، ٥ جولات</small></span></button>
+      </div>
+      <p class="gm-note">دي صفحة تجربة للألعاب التلاتة. لما نركّبهم في الغرف هتتشال أو تفضل زي ما تحب.</p>
+    </div>
+    <div class="gm-stage" id="stage" hidden></div>
+  </main>
+</div>
+<script src="race.js?v=2026.12.21-1600"></script>
+<script src="harf.js?v=2026.12.21-1600"></script>
+<script src="tobes.js?v=2026.12.21-1600"></script>
+<script src="fs.js?v=2026.12.19-1230"></script>
+<script>
+(function () {
+  "use strict";
+  var MOD = { race: window.LamhRace, harf: window.LamhHarf, tobes: window.LamhTobes };
+  var picker = document.getElementById("picker");
+  var stage = document.getElementById("stage");
+  var backBtn = document.getElementById("backBtn");
+  var pill = document.getElementById("modePill");
+  var running = null;
+
+  function open(key) {
+    var mod = MOD[key];
+    if (!mod) return;
+    if (running && running.stop) running.stop();
+    stage.innerHTML = "";
+    picker.hidden = true;
+    stage.hidden = false;
+    backBtn.hidden = false;
+    pill.textContent = "تجربة — انت + بوتات";
+    running = mod.solo(stage, {
+      name: "انت",
+      bots: key === "race" ? 3 : 3,
+      onExit: close
+    });
+    try { history.replaceState(null, "", "?g=" + key); } catch (e) {}
+  }
+  function close() {
+    if (running && running.stop) running.stop();
+    running = null;
+    stage.innerHTML = "";
+    stage.hidden = true;
+    picker.hidden = false;
+    backBtn.hidden = true;
+    pill.textContent = "تجربة";
+    try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  }
+  picker.addEventListener("click", function (e) {
+    var t = e.target.closest("[data-g]");
+    if (t) open(t.dataset.g);
+  });
+  backBtn.addEventListener("click", close);
+  window.__gmState = function () { return running && running.state ? running.state() : null; };
+  window.__gmOpen = open;
+  var q = (location.search.match(/[?&]g=(\w+)/) || [])[1];
+  if (q && MOD[q]) open(q);
+})();
+</script>
+</body>
+</html>
