@@ -138,7 +138,10 @@
     penalties: { name: "ضربات الجزاء", icon: "⚽", line: "٢ لـ١٠ لاعبين — اللي بيسدد واللي بيحرس والباقي بيتفرج" },
     chess: { name: "شطرنج", icon: "♟", line: "لاعبين — والباقي بيتفرج" },
     mafia: { name: "القاتل", icon: "🔪", line: "٤ لاعبين وأكتر — ليل ونهار وتصويت" },
-    wink: { name: "غمزة", icon: "👀", line: "من ٣ لـ١٠ — كل واحد بيختار ورقته ويدور على الغماز" }
+    wink: { name: "غمزة", icon: "👀", line: "من ٣ لـ١٠ — كل واحد بيختار ورقته ويدور على الغماز" },
+    race: { name: "سباق العربيات", icon: "🏎", line: "٢ لـ٦ — أول واحد يخلص ٣ لفات يكسب، ومعاك نيترو وزيت ودرع" },
+    harf: { name: "آخر حرف", icon: "🔤", line: "٢ لـ٨ — كلمة بتبدأ بآخر حرف، موضوع عشوائي، ٢٠ ثانية، ٣ جولات" },
+    tobes: { name: "توبيس كومبيت", icon: "🚌", line: "٢ لـ٨ — حرف عشوائي و٥ خانات في ٣٠ ثانية، ٥ جولات" }
   };
 
   var app = {
@@ -1082,6 +1085,7 @@
   function leaveRoom() {
     nearUnannounce(app.code);
     penClearTimers();
+    gmTickStop();
     penTeardown();
     try {
       // المضيف لما يقفل الغرفة بيبلّغ الكل يقفل معاه على طول، بدل ما يفضلوا
@@ -1111,6 +1115,8 @@
     } else if (app.g.type === "chess") {
       if (!app.g.status) app.g.status = { result: "aborted", winner: null };
       addChat("الشطرنج اتوقف — اللاعب التاني خرج", "", true);
+    } else if (gmMod(app.g.type)) {
+      if (gmMod(app.g.type).drop) gmMod(app.g.type).drop(app.g, id);
     } else if (app.g.type === "wink") {
       var w = app.g;
       w.seats = w.seats.filter(function (x) { return x !== id; });
@@ -1128,6 +1134,7 @@
     else if (app.g.type === "chess") chessAction(pid, msg);
     else if (app.g.type === "mafia") mafAction(pid, msg);
     else if (app.g.type === "wink") { if (window.Wink && window.Wink.action(app.g, pid, msg)) pushRoom(true); }
+    else if (gmMod(app.g.type)) { if (gmMod(app.g.type).action(app.g, pid, msg)) pushRoom(true); }
   }
 
   function publicState() {
@@ -1136,6 +1143,7 @@
     if (app.g.type === "chess") return chessPublic();
     if (app.g.type === "mafia") return mafPublic();
     if (app.g.type === "wink") return window.Wink.pub(app.g);
+    if (gmMod(app.g.type)) return gmMod(app.g.type).pub(app.g);
     return null;
   }
   function privateFor(id) {
@@ -1144,6 +1152,7 @@
     if (app.g.type === "chess") return chessPriv(id);
     if (app.g.type === "mafia") return mafPriv(id);
     if (app.g.type === "wink") return window.Wink.priv(app.g, id);
+    if (gmMod(app.g.type)) return gmMod(app.g.type).priv(app.g, id);
     return null;
   }
 
@@ -1154,12 +1163,17 @@
     if (game === "chess" && ids.length < 2) { showBanner("الشطرنج محتاج لاعبين."); return; }
     if (game === "mafia" && ids.length < 4) { showBanner("القاتل محتاج ٤ لاعبين على الأقل."); return; }
     if (game === "wink" && ids.length < 3) { showBanner("غمزة محتاجة ٣ لاعبين على الأقل."); return; }
+    if (game === "race" && ids.length < 2) { showBanner("السباق محتاج لاعبين على الأقل."); return; }
+    if (game === "race" && ids.length > 6) { showBanner("السباق لـ٦ لاعبين بالكتير."); return; }
+    if ((game === "harf" || game === "tobes") && ids.length < 2) { showBanner("اللعبة دي محتاجة لاعبين على الأقل."); return; }
+    if ((game === "harf" || game === "tobes") && ids.length > 8) { showBanner("اللعبة دي لـ٨ لاعبين بالكتير."); return; }
     hideBanner();
     app.room.game = game;
     app.room.started = true;
     if (game === "penalties") penInit(ids);
     else if (game === "chess") chessInit(ids);
     else if (game === "mafia") mafInit(ids);
+    else if (gmMod(game)) gmInit(game, ids);
     else winkInit(ids);
     app.screen = "game";
     pushRoom(true);   // host enters the game with everyone else, no wait
@@ -1177,6 +1191,7 @@
   function restart() {
     if (!app.isHost) return;
     penClearTimers();
+    gmTickStop();
     app.room.started = false;
     app.room.game = null;
     app.g = null;
@@ -1521,6 +1536,75 @@
     if (st && st.type === "wink") winkRender(st);
   });
 
+  /* ---- الألعاب التلاتة الجديدة ---------------------------------------------
+     السباق وآخر حرف وتوبيس كومبيت. اللعبة نفسها في ملفات لوحدها
+     (race.js / harf.js / tobes.js)، وهنا التوصيل بس — زي غمزة: اللعبة كلها
+     عند المضيف، والغرفة بتبعت الحالة العامة للكل والخاص لكل واحد. الفرق إن
+     التلاتة دول ليهم ساعة (وقت أو حركة)، فالمضيف بينادي tick ويبعت الحالة كل
+     شوية: السباق أسرع (العربيات بتمشي)، والكلمتين أبطأ (العداد بس). */
+  var GM = { race: "LamhRace", harf: "LamhHarf", tobes: "LamhTobes" };
+  var gmTimer = 0, gmAcc = 0;
+
+  function gmMod(type) {
+    var name = GM[type];
+    return (name && window[name]) || null;
+  }
+  function gmNames() {
+    var map = {};
+    ((app.room && app.room.players) || []).forEach(function (p) { map[p.id] = p.name; });
+    return map;
+  }
+  function gmInit(type, ids) {
+    var m = gmMod(type);
+    if (!m) return;
+    app.g = m.init(ids, { names: gmNames() });
+    app.g.names = gmNames();
+    gmTickStart();
+  }
+  function gmSend(msg) {
+    if (!app.room || !app.room.started) return;
+    if (app.isHost) {
+      var m = app.g && gmMod(app.g.type);
+      if (m && m.action(app.g, app.meId, msg)) pushRoom(true);
+    } else if (app.conn && app.conn.open) {
+      // بنعدّي الرسالة كلها زي ما هي: السباق بيبعت v و k، آخر حرف بيبعت text،
+      // وتوبيس بيبعت vals. (غمزة كانت بتعدّي ٤ حقول بس.)
+      var out = { t: "act" }, k;
+      for (k in msg) if (Object.prototype.hasOwnProperty.call(msg, k)) out[k] = msg[k];
+      app.conn.send(out);
+    }
+  }
+  function gmRender(st) {
+    var m = gmMod(st.type);
+    if (!m) return;
+    if (app.g) app.g.names = gmNames();
+    m.render(view, st, app.priv || {}, {
+      meId: app.meId, isHost: app.isHost,
+      name: function (id) { return playerName(id); },
+      send: gmSend,
+      restart: function () { if (app.isHost) playAgain(); },
+      pickGame: function () { if (app.isHost) restart(); }
+    });
+  }
+  function gmTickStart() {
+    gmTickStop();
+    gmTimer = setInterval(gmTickOnce, 60);
+  }
+  function gmTickStop() {
+    if (gmTimer) clearInterval(gmTimer);
+    gmTimer = 0; gmAcc = 0;
+  }
+  function gmTickOnce() {
+    if (!app.isHost || !app.room || !app.room.started || !app.g) { gmTickStop(); return; }
+    var m = gmMod(app.g.type);
+    if (!m || !m.tick) { gmTickStop(); return; }
+    var changed = m.tick(app.g, 60);
+    gmAcc += 60;
+    if (app.g.phase === "done") { pushRoom(true); gmTickStop(); return; }
+    if (changed && app.g.type !== "race") { gmAcc = 0; pushRoom(true); return; }
+    if (gmAcc >= (app.g.type === "race" ? 80 : 250)) { gmAcc = 0; pushRoom(); }
+  }
+
   function render() {
     var st0 = app.room && app.room.state;
     if (pen && (app.screen !== "game" || !st0 || st0.type !== "penalties")) penTeardown();
@@ -1631,6 +1715,7 @@
       "</div></div>";
     if (st.type === "penalties") { penRender(st); return; }
     if (st.type === "wink") { winkRender(st); return; }
+    if (gmMod(st.type)) { gmRender(st); return; }
     var body = st.type === "chess" ? chessView(st) : mafView(st);
     view.innerHTML = head + body + chatBlock();
   }
