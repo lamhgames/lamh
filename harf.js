@@ -200,6 +200,27 @@
     return false;
   }
 
+  /* لاعب خرج: بنشيله من الدور. لو كان دوره، الدور بيتخطاه؛ ولو فضل أقل من
+     اتنين اللعبة بتخلص. */
+  function drop(g, id) {
+    if (!g || !g.players) return false;
+    var curId = cur(g) ? cur(g).id : null;
+    var n = g.players.length;
+    g.players = g.players.filter(function (p) { return p.id !== id; });
+    if (g.players.length === n) return false;
+    if (g.players.length < 2) { g.phase = "done"; return true; }
+    if (curId && curId !== id) {
+      var k = -1;
+      g.players.forEach(function (p, i) { if (p.id === curId) k = i; });
+      g.turn = k >= 0 ? k : Math.min(g.turn, g.players.length - 1);
+    } else {
+      g.turn = Math.min(g.turn, g.players.length - 1);
+      if (g.phase === "turn") g.left = Math.min(g.left, 900);
+    }
+    if (g.answered > g.players.length) g.answered = 0;
+    return true;
+  }
+
   function pub(g) {
     return {
       type: "harf", phase: g.phase, round: g.round, rounds: g.rounds,
@@ -321,6 +342,19 @@
       mid: root.querySelector(".hf-mid"),
       scoreKey: "", feedKey: "", midKey: "", wasMyTurn: false
     };
+    inst.mid.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest("[data-act]") : null;
+      if (!b) return;
+      // مهم: الغرفة كمان بتسمع أي [data-act] جوه الشاشة (عشان أزرار اللوبي).
+      // من غير stopPropagation، دوسة «يلا نبدأ» كانت بتوصل للغرفة تعيد تشغيل
+      // اللعبة من الأول بدل ما تبدأ الجولة.
+      e.preventDefault();
+      e.stopPropagation();
+      var act = b.getAttribute("data-act");
+      if (act === "start") { if (inst.ctx.send) inst.ctx.send({ a: "start" }); }
+      else if (act === "again") { if (inst.ctx.restart) inst.ctx.restart(); }
+      else if (inst.ctx.pickGame) inst.ctx.pickGame();
+    });
     inst.form.addEventListener("submit", function (e) {
       e.preventDefault();
       var v = inst.input.value.trim();
@@ -335,7 +369,7 @@
   /* ---- الشاشة ------------------------------------------------------------- */
   function render(root, st, pd, ctx) {
     var inst = root.__hf;
-    if (!inst) inst = build(root, ctx || {});
+    if (!inst || !inst.form || !inst.form.isConnected) inst = build(root, ctx || {});
     inst.ctx = ctx || inst.ctx || {};
     if (!st) return;
 
@@ -437,14 +471,6 @@
         inst.mid.innerHTML = "";
       }
       inst.mid.style.display = inst.mid.children.length ? "flex" : "none";
-      inst.mid.querySelectorAll("[data-act]").forEach(function (b) {
-        b.addEventListener("click", function (e) {
-          e.preventDefault();
-          if (b.dataset.act === "start") { if (inst.ctx.send) inst.ctx.send({ a: "start" }); }
-          else if (b.dataset.act === "again") { if (inst.ctx.restart) inst.ctx.restart(); }
-          else if (inst.ctx.pickGame) inst.ctx.pickGame();
-        });
-      });
     }
   }
 
@@ -494,7 +520,7 @@
   window.LamhHarf = {
     type: "harf", name: "آخر حرف", icon: "🔤", line: "٢ لـ٨ لاعبين — كلمة بتبدأ بآخر حرف، ٣ جولات",
     minPlayers: 2, maxPlayers: 8, wantsTicks: true,
-    init: init, action: action, tick: tick, pub: pub, priv: priv, render: render, solo: solo,
+    init: init, action: action, tick: tick, pub: pub, priv: priv, render: render, solo: solo, drop: drop,
     _letterOk: letterOk, _norm: norm, _topics: TOPICS
   };
 })();
