@@ -1175,7 +1175,7 @@
   };
 
   /* ---------- منطق اللعبة — كله عند المضيف ---------- */
-  var MIN_PLAYERS = 3, MAX_PLAYERS = 10, COOLDOWN = 4200, ACCUSE_MS = 90000;
+  var MIN_PLAYERS = 3, MAX_PLAYERS = 10, COOLDOWN = 4200, CLAIM_MS = 45000;
 
   function shuffle(a) {
     for (var i = a.length - 1; i > 0; i--) {
@@ -1201,8 +1201,8 @@
     var g = {
       type: "wink", seats: ids.slice(), slotVals: [], picks: {}, winker: null,
       down: {}, out: {}, phase: "pick", events: [], seq: 0, log: [], winner: null,
-      acc: null, accUntil: 0, lastWinkAt: 0, winkedAt: {}, startedAt: Date.now(),
-      silent: {}, lastDown: null
+      claims: {}, claimUntil: 0, claimWrong: [], winTarget: null,
+      lastWinkAt: 0, winkedAt: {}, startedAt: Date.now(), lastDown: null
     };
     deal(g);
     log(g, "افردنا " + ids.length + " ورقة على الطربيزة. كل واحد يختار ورقته بنفسه.");
@@ -1212,16 +1212,43 @@
   function alive(g) {
     return g.seats.filter(function (id) { return id !== g.winker && !g.down[id] && !g.out[id]; });
   }
+  /* الأسماء اللي بتظهر للغماز كزرار: أي حد نزّل ورقته ولسه ما اتدوسش عليه.
+     الغماز بيدوس على اسم اللي غمزله — ولو صح يكسب على طول. */
+  function claimTargets(g) {
+    if (!g.winker) return [];
+    return g.seats.filter(function (id) {
+      return id !== g.winker && !!g.down[id] && !g.claims[id];
+    });
+  }
+  function openClaims(g) {
+    if (!g.winker) return [];
+    return g.seats.filter(function (id) {
+      return id !== g.winker && !!g.down[id] && !!g.winkedAt[id] && !g.claims[id];
+    });
+  }
   function checkEnd(g) {
-    if (g.winner) return;
-    /* لو لسه فيه واحد مطلوب منه يقول مين غمزله، الدور مايخلصش قبل ما
-       يجاوب — عشان آخر واحد ينزّل ورقته يلاقي فرصته في الاتهام. */
-    if (g.acc) return;
-    if (g.winker && alive(g).length === 0) {
-      g.winner = "winker";
-      g.phase = "over";
-      log(g, "كل اللاعبين نزلوا ورقهم — الغماز كسب.");
+    if (g.winner || !g.winker) return;
+    if (alive(g).length > 0) return;
+    /* الكل نزّل ورقهم. لو الغماز لسه معاه اسم حد غمزله فعلاً، بنديله
+       فرصة يدوس عليه ويكسب؛ غير كده الباقي كسبوا. */
+    if (openClaims(g).length) {
+      if (!g.claimUntil) g.claimUntil = Date.now() + CLAIM_MS;
+      return;
     }
+    g.winner = "others";
+    g.phase = "over";
+    g.claimUntil = 0;
+    log(g, "كل اللاعبين نزّلوا ورقهم والغماز ما غمزش حد — انتو كسبتوا.");
+  }
+  /* لو الغماز ساب الفرصة الأخيرة تعدّي، الباقي يكسبوا */
+  function expireClaim(g, now) {
+    if (!g.claimUntil || g.winner) return false;
+    if (now <= g.claimUntil) return false;
+    g.claimUntil = 0;
+    g.winner = "others";
+    g.phase = "over";
+    log(g, "الغماز ما اختارش في الوقت — انتو كسبتوا.");
+    return true;
   }
   function neighbors(g, id) {
     var i = seatOf(g, id), n = g.seats.length, out = [];
@@ -1240,7 +1267,7 @@
       if (g.seats.indexOf(k) < 0) { delete g.picks[k]; changed = true; }
     }
     for (k in g.winkedAt) if (g.seats.indexOf(k) < 0) delete g.winkedAt[k];
-    if (g.silent) for (k in g.silent) if (g.seats.indexOf(k) < 0) delete g.silent[k];
+    for (k in g.claims) if (g.seats.indexOf(k) < 0) delete g.claims[k];
     if (g.phase === "pick" && g.seats.length && pickedCount(g) >= g.seats.length) {
       g.phase = "play";
       log(g, "كل واحد شاف ورقته. اللعبة بدأت.");
@@ -1258,6 +1285,7 @@
       for (var k in ng) g[k] = ng[k];
       return true;
     }
+    if (expireClaim(g, now)) return true;
     if (g.phase === "over") return false;
     if (g.seats.indexOf(pid) < 0) return false;
 
@@ -1293,85 +1321,53 @@
     if (msg.a === "down") {
       if (g.phase !== "play") return false;
       if (g.down[pid] || g.out[pid]) return false;
-      var wasWinked = !!g.winkedAt[pid];
       g.down[pid] = true;
       g.lastDown = { id: pid, at: now };
-      /* الغماز يقدر ينزّل ورقته في أي وقت زي أي حد. وآخر واحد يفضل في
-         الدور هو اللي عليه يقول مين الغماز — سواء كان حد غمزله أو لأ.
-         ولو حد نزّل ورقته من غير ما الغماز يغمزله، بيجيله سؤال هادي
-         «مين غمزلك؟» يقدر يختار اسم أو يعدّي، ومحدش يعرف إنه هو. */
-      if (g.winker && pid !== g.winker && alive(g).length === 0) {
-        g.acc = { by: pid };
-        g.accUntil = now + ACCUSE_MS;
-      } else if (!wasWinked && g.winker && pid !== g.winker) {
-        if (!g.silent) g.silent = {};
-        g.silent[pid] = "ask";
-      }
+      /* اللي نزّل ورقته بيتسجّل بالاسم، والغماز بيلاقي زرار باسمه عشان
+         يقول إنه هو اللي غمزه. الغماز نفسه ينزّل ورقته زي أي حد. */
       log(g, nameOf(g, pid) + " نزّل ورقته.");
       checkEnd(g);
       return true;
     }
 
-    if (msg.a === "accuse") {
-      if (!g.acc || g.acc.by !== pid || g.winner) return false;
-      var guess = msg.to;
-      if (!guess || g.seats.indexOf(guess) < 0 || guess === pid) return false;
-      if (guess === g.winker) {
-        g.winner = "others";
+    /* الغماز بيدوس على اسم اللي نزّل ورقته ويقول «أنا اللي غمزته».
+       لو صح الغماز يكسب على طول، واللي نزّل ورقته يشوف مين غمزه.
+       ولو غلط مفيش حاجة بتظهر لحد — بس الاسم بيتشال من قدامه. */
+    if (msg.a === "claim") {
+      if (g.phase !== "play" || !g.winker || g.winner) return false;
+      if (pid !== g.winker) return false;
+      var who = msg.to;
+      if (!who || g.seats.indexOf(who) < 0 || who === pid) return false;
+      if (!g.down[who] || g.claims[who]) return false;
+      g.claims[who] = 1;
+      if (g.winkedAt[who]) {
+        g.winner = "winker";
         g.phase = "over";
-        log(g, nameOf(g, pid) + " كشف الغماز — الغماز كان " + nameOf(g, g.winker) + ".");
+        g.winTarget = who;
+        g.claimUntil = 0;
+        log(g, "الغماز غمز لـ " + nameOf(g, who) + " — الغماز كسب.");
       } else {
-        g.out[pid] = true;
-        g.down[pid] = true;
-        log(g, nameOf(g, pid) + " اتهم " + nameOf(g, guess) + " وطلع غلط — خرج من الدور.");
-        g.acc = null;
-        checkEnd(g);
+        g.claimWrong.push(who);
       }
       return true;
     }
 
-    if (msg.a === "pass") {
-      if (!g.acc || g.acc.by !== pid) return false;
-      g.acc = null;
-      log(g, nameOf(g, pid) + " عدّى الاتهام.");
-      checkEnd(g);
-      return true;
-    }
-
-    /* السؤال الهادي: اللي نزّل ورقته من غير ما حد يغمزله يقدر يقول مين
-       غمزله. مفيش أي حاجة بتتكتب في اللوج ولا بتتبعت للغرفة لما يدوس،
-       عشان محدش يعرف مين اللي اختار. لو صح الغماز اتكشف، ولو غلط مفيش
-       أي أثر — بس الفرصة بتخلص. */
-    if (msg.a === "saccuse") {
-      if (!g.silent || g.silent[pid] !== "ask" || g.winner || g.phase === "over") return false;
-      var sguess = msg.to;
-      if (!sguess || g.seats.indexOf(sguess) < 0 || sguess === pid) return false;
-      g.silent[pid] = "done";
-      if (sguess === g.winker) {
-        g.winner = "others";
-        g.phase = "over";
-        g.acc = null;
-        log(g, "الغماز اتكشف — كان " + nameOf(g, g.winker) + ".");
-      }
-      return true;
-    }
-    if (msg.a === "spass") {
-      if (!g.silent || g.silent[pid] !== "ask") return false;
-      g.silent[pid] = "done";
-      return true;
-    }
     return false;
   }
 
   function pub(g) {
     sync(g);
+    expireClaim(g, Date.now());
     return {
       type: "wink", seats: g.seats.slice(), phase: g.phase, picks: g.picks,
       down: g.down, out: g.out, seq: g.seq, events: g.events.slice(),
-      log: g.log.slice(-8), winner: g.winner, accBy: g.acc ? g.acc.by : null,
+      log: g.log.slice(-8), winner: g.winner,
       lastDown: g.lastDown || null,
       startedAt: g.startedAt, cooldown: COOLDOWN,
-      pickCount: pickedCount(g), maxPlayers: MAX_PLAYERS
+      pickCount: pickedCount(g), maxPlayers: MAX_PLAYERS,
+      /* الغماز بيتكشف بس لما الدور يخلص */
+      winTarget: g.winTarget || null,
+      winkerId: g.winner ? g.winker : null
     };
   }
   function priv(g, id) {
@@ -1390,9 +1386,10 @@
       isWinker: isW,
       down: !!g.down[id], out: !!g.out[id],
       winkedSeq: wa ? wa.s : 0, winkKind: wa ? wa.kind : null,
-      accuse: !!(g.acc && g.acc.by === id),
-      silentAsk: !!(g.silent && g.silent[id] === "ask") && !g.winner && g.phase !== "over",
       wasWinked: !!g.winkedAt[id],
+      claimTargets: isW && !g.winner ? claimTargets(g) : [],
+      claimWrong: isW ? g.claimWrong.slice() : [],
+      revealBy: g.winner === "winker" && g.winTarget === id ? g.winker : null,
       canAct: isW && g.phase === "play" && !g.winner && !g.down[id],
       neighbors: isW ? neighbors(g, id) : [],
       targets: isW ? g.seats.filter(function (x) { return x !== id && !g.down[x] && !g.out[x]; }) : [],
@@ -1435,8 +1432,9 @@
           "<li>كل واحد بياخد ورقة من على الطربيزة. اللي معاه <b>١ و ١</b> هو <b>الغماز</b> — وهو الوحيد اللي يعرف نفسه.</li>" +
           "<li>الغماز بيغمز لواحد: عين (وشه بيلف ناحيته)، أو رجل / إيد للي قاعد جنبه تحت الطربيزة.</li>" +
           "<li>اللي حس إنه اتغمز ينزّل ورقته ويسيب الدور — من غير ما يقول مين غمزه.</li>" +
-          "<li>آخر واحد فاضل في الدور بيتسأل «مين الغماز؟». لو عرف، الغماز اتكشف. لو غلط، بيخرج من الدور.</li>" +
-          "<li>الغماز يكسب لو الكل نزّل ورقه من غير ما حد يعرفه. ويقدر ينزّل ورقته هو كمان في أي وقت.</li>" +
+          "<li>أول ما حد ينزّل ورقته، الغماز بيلاقي زرار باسمه. يدوس عليه لو هو اللي غمزه — وساعتها الغماز يكسب، واللي نزّل ورقته يشوف مين اللي غمزه.</li>" +
+          "<li>لو الغماز دوس على اسم حد ما غمزش له، مفيش حاجة بتحصل والاسم بيتشال من قدامه.</li>" +
+          "<li>لو الكل نزّل ورقه والغماز ما غمزش حد، انتو كسبتوا. والغماز يقدر ينزّل ورقته هو كمان في أي وقت.</li>" +
           "<li>زر «تحت الطربيزة» بيوريك الأرجل بس — مفيش وشوش ولا إيدين فوق السطح.</li>" +
         "</ol>" +
         '<button type="button" class="wk-how-go" data-wk="howclose">فهمت — يلا نلعب</button>' +
@@ -1457,6 +1455,7 @@
         "</div>" +
         '<div class="wk-mine"><span class="wk-mine-t" id="wkMineT">ورقتك</span><span id="wkMine"></span></div>' +
         '<div class="wk-alert" id="wkAlert" hidden></div>' +
+        '<div class="wk-alert" id="wkReveal" hidden></div>' +
         '<div class="wk-flash" id="wkFlash" hidden></div>' +
         '<div class="wk-out" id="wkOut" hidden>خرجت من الدور — بص على الباقي</div>' +
         '<button class="wk-peek" id="wkPeek" type="button" data-wk="peek">تحت الطربيزة</button>' +
@@ -1493,8 +1492,10 @@
   function panelHtml(st, me, ctx) {
     var i, id;
     if (st.winner) {
-      var txt = st.winner === "winker" ? "الغماز كسب 🔪" : st.winner === "aborted" ? "اللعبة اتوقفت" : "كشفتم الغماز 👏";
-      var extra = st.winner === "others" && st.accBy ? "اللي كشفه: " + esc(ctx.name(st.accBy)) : "";
+      var txt = st.winner === "winker" ? "الغماز كسب 🔪" : st.winner === "aborted" ? "اللعبة اتوقفت" : "الغماز ما غمزش حد — انتو كسبتوا 👏";
+      var extra = st.winner === "winker" && st.winTarget
+        ? "الغماز: " + esc(ctx.name(st.winkerId)) + " — غمز لـ " + esc(ctx.name(st.winTarget))
+        : "";
       // آخر الدور: المضيف بيلعب نفس اللعبة تاني أو يختار لعبة تانية.
       var over = ctx.isHost
         ? '<div class="wk-row3">' +
@@ -1512,27 +1513,22 @@
       return '<div class="wk-act"><p class="wk-hint">دوس على أي ورقة على الطربيزة تختارها — ' +
         st.pickCount + " من " + st.seats.length + " اختاروا. اللي معاه ١ و ١ هو الغماز.</p></div>";
     }
-    if (me.accuse) {
-      var html = '<div class="wk-accuse"><b>مين الغماز؟</b><p>انت آخر واحد في الدور — اختار اسم. لو غلط هتخرج من الدور.</p><div class="wk-names">';
-      for (i = 0; i < st.seats.length; i++) {
-        id = st.seats[i];
-        if (id === ctx.meId) continue;
-        html += '<button data-wk="accuse" data-id="' + esc(id) + '">' + esc(ctx.name(id)) + "</button>";
-      }
-      html += "</div>" + '<button class="wk-skip" data-wk="pass">مش عارف — عدّي</button></div>';
-      return html;
-    }
-    if (me.silentAsk) {
-      var qh = '<div class="wk-accuse wk-quiet"><b>مين غمزلك؟</b>' +
-        '<p>انت نزّلت ورقتك ومحدش غمزلك. لو حاسس إن حد غمزك اختار اسمه — ومحدش هيعرف إنك اللي اخترت. لو مش متأكد عدّي.</p>' +
+    /* الغماز: كل واحد نزّل ورقته بيطلع له زرار باسمه، يدوس عليه لو هو
+       اللي غمزه. لو صح يكسب على طول. */
+    var claimHtml = "";
+    if (me.isWinker && !st.winner && me.claimTargets && me.claimTargets.length) {
+      claimHtml = '<div class="wk-accuse"><b>غمزت لمين؟</b>' +
+        '<p>دوس على اسم اللي غمزتله. لو صح انت كسبت، واللي نزّل ورقته هيعرف إنك اللي غمزته.</p>' +
         '<div class="wk-names">';
-      for (i = 0; i < st.seats.length; i++) {
-        id = st.seats[i];
-        if (id === ctx.meId) continue;
-        qh += '<button data-wk="saccuse" data-id="' + esc(id) + '">' + esc(ctx.name(id)) + "</button>";
+      for (i = 0; i < me.claimTargets.length; i++) {
+        claimHtml += '<button data-wk="claim" data-id="' + esc(me.claimTargets[i]) + '">' + esc(ctx.name(me.claimTargets[i])) + "</button>";
       }
-      qh += "</div>" + '<button class="wk-skip" data-wk="spass">عدّي</button></div>';
-      return qh;
+      claimHtml += "</div>";
+      if (me.claimWrong && me.claimWrong.length) {
+        claimHtml += '<p class="wk-hint">جربت ' + me.claimWrong.map(function (x) { return esc(ctx.name(x)); }).join(" و ") +
+          " وطلع مش هو — الاسم اتشال، جرّب اللي بعده.</p>";
+      }
+      claimHtml += "</div>";
     }
     if (me.canAct) {
       var cool = Date.now() < WK.coolUntil;
@@ -1553,11 +1549,11 @@
       }
       h += "</div>" + (cool ? '<p class="wk-hint">استنى شوية قبل الحركة اللي بعدها.</p>' : "") +
         '<button class="wk-skip" data-wk="down">نزّل ورقتك</button>' +
-        '<p class="wk-hint">لو نزّلت ورقتك بدري هتخرج من الدور والباقي هيكمّلوا.</p></div>';
-      return h;
+        '<p class="wk-hint">' + (me.isWinker ? "تقدر تنزّل ورقتك في أي وقت — وزرار اللي نزّل ورقته هيفضل معاك." : "لو نزّلت ورقتك بدري هتخرج من الدور والباقي هيكمّلوا.") + "</p></div>";
+      return claimHtml + h;
     }
-    if (me.down || me.out) return '<div class="wk-act"><p class="wk-hint">انت خارج الدور — بتتفرج.</p></div>';
-    return '<div class="wk-act"><button class="on-btn on-btn-blue" data-wk="down">نزّل ورقتك</button>' +
+    if (me.down || me.out) return claimHtml + '<div class="wk-act"><p class="wk-hint">انت خارج الدور — بتتفرج.</p></div>';
+    return claimHtml + '<div class="wk-act"><button class="on-btn on-btn-blue" data-wk="down">نزّل ورقتك</button>' +
       '<p class="wk-hint">لو حد غمزلك هتلاقي رسالة. تقدر تنزّل ورقتك في أي وقت.</p></div>';
   }
 
@@ -1580,6 +1576,16 @@
         var how = me.winkKind === "kick" ? "خبطة رجل تحت الطربيزة" : me.winkKind === "tap" ? "خبطة إيد على إيدك" : "غمزة عين";
         alertBox.innerHTML = "<b>حد غمزلك 👀</b><p>حسيت بـ" + how + ". بص حوالين بسرعة — مين اللي عمل الحركة؟</p>" +
           '<div class="wk-row3"><button data-wk="down">نزّل ورقتك</button><button data-wk="wait">استنى شوية</button></div>';
+      }
+    }
+    var rv = document.getElementById("wkReveal");
+    if (rv) {
+      if (me.revealBy) {
+        rv.innerHTML = "<b>" + esc(ctx.name(me.revealBy)) + " غمزلك 👀</b>" +
+          '<p>ده كان الغماز. انت اللي نزّلت ورقك على غمزته — والغماز كسب الدور ده.</p>';
+        rv.hidden = false;
+      } else {
+        rv.hidden = true;
       }
     }
     var pk = document.getElementById("wkPeek");
@@ -1661,8 +1667,7 @@
       }
       if (act === "down") { ctx.send({ a: "down" }); return; }
       if (act === "wait") { WK.ackSeq = 1e9; if (WK.refresh) WK.refresh(); return; }
-      if (act === "accuse") { ctx.send({ a: "accuse", to: el.getAttribute("data-id") }); return; }
-      if (act === "pass") { ctx.send({ a: "pass" }); return; }
+      if (act === "claim") { ctx.send({ a: "claim", to: el.getAttribute("data-id") }); return; }
       if (act === "again") { if (ctx.restart) ctx.restart(); return; }
       if (act === "pickgame") { if (ctx.pickGame) ctx.pickGame(); return; }
       if (act === "how") {
@@ -1677,8 +1682,6 @@
         return;
       }
       if (act === "fs") { wkFullscreen(); return; }
-      if (act === "saccuse") { ctx.send({ a: "saccuse", to: el.getAttribute("data-id") }); return; }
-      if (act === "spass") { ctx.send({ a: "spass" }); return; }
       if (act === "peek") {
         if (WK.scene) WK.scene.duck = !WK.scene.duck;
         el.classList.toggle("is-on", !!(WK.scene && WK.scene.duck));
@@ -1699,4 +1702,3 @@
     _scene: function () { return WK.scene; }
   };
 })();
-
