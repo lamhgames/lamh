@@ -754,6 +754,7 @@
               '<button type="button" class="rc-btn" data-act="pick">اختار لعبة</button></div>'
             : '<div class="rc-wait">استنى المضيف: يلعب تاني أو يختار لعبة تانية</div>') +
           "</div>";
+        inst.mid.style.display = inst.mid.children.length ? "flex" : "none";
         inst.mid.querySelectorAll("[data-act]").forEach(function (b) {
           b.addEventListener("click", function (e) {
             e.preventDefault();
