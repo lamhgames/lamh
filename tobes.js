@@ -215,6 +215,20 @@
     return pending || g.left < ROUND_MS;
   }
 
+  /* لاعب خرج: بنشيله هو وإجاباته. لو فضل أقل من اتنين اللعبة بتخلص. */
+  function drop(g, id) {
+    if (!g || !g.players) return false;
+    var n = g.players.length;
+    g.players = g.players.filter(function (p) { return p.id !== id; });
+    if (g.players.length === n) return false;
+    delete g.answers[id];
+    delete g.submitted[id];
+    if (g.players.length < 2) { g.phase = "done"; return true; }
+    var all = g.players.every(function (p) { return g.submitted[p.id]; });
+    if (g.phase === "fill" && all) score(g);
+    return true;
+  }
+
   function pub(g) {
     return {
       type: "tobes", phase: g.phase, round: g.round, rounds: g.rounds,
@@ -346,6 +360,19 @@
       if (!inst.ctx.send) return;
       inst.ctx.send({ a: "answers", vals: inst.draft });
     }
+    inst.mid.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest("[data-act]") : null;
+      if (!b) return;
+      // مهم: الغرفة كمان بتسمع أي [data-act] جوه الشاشة (عشان أزرار اللوبي).
+      // من غير stopPropagation، دوسة «يلا نبدأ» كانت بتوصل للغرفة تعيد تشغيل
+      // اللعبة من الأول بدل ما تبدأ الجولة.
+      e.preventDefault();
+      e.stopPropagation();
+      var act = b.getAttribute("data-act");
+      if (act === "start" || act === "next") { if (inst.ctx.send) inst.ctx.send({ a: act }); }
+      else if (act === "again") { if (inst.ctx.restart) inst.ctx.restart(); }
+      else if (inst.ctx.pickGame) inst.ctx.pickGame();
+    });
     inst.submitBtn.addEventListener("click", function (e) {
       e.preventDefault();
       if (!inst.ctx.send) return;
@@ -358,7 +385,7 @@
   /* ---- الشاشة ------------------------------------------------------------- */
   function render(root, st, pd, ctx) {
     var inst = root.__tb;
-    if (!inst) inst = build(root, ctx || {});
+    if (!inst || !inst.form || !inst.fieldsEl.isConnected) inst = build(root, ctx || {});
     inst.ctx = ctx || inst.ctx || {};
     if (!st) return;
 
@@ -446,15 +473,6 @@
         inst.mid.innerHTML = "";
       }
       inst.mid.style.display = inst.mid.children.length ? "flex" : "none";
-      inst.mid.querySelectorAll("[data-act]").forEach(function (b) {
-        b.addEventListener("click", function (e) {
-          e.preventDefault();
-          if (b.dataset.act === "start") { if (inst.ctx.send) inst.ctx.send({ a: "start" }); }
-          else if (b.dataset.act === "next") { if (inst.ctx.send) inst.ctx.send({ a: "next" }); }
-          else if (b.dataset.act === "again") { if (inst.ctx.restart) inst.ctx.restart(); }
-          else if (inst.ctx.pickGame) inst.ctx.pickGame();
-        });
-      });
     }
   }
 
@@ -505,7 +523,7 @@
   window.LamhTobes = {
     type: "tobes", name: "توبيس كومبيت", icon: "🚌", line: "٢ لـ٨ لاعبين — حرف عشوائي و٥ خانات، ٥ جولات",
     minPlayers: 2, maxPlayers: 8, wantsTicks: true,
-    init: init, action: action, tick: tick, pub: pub, priv: priv, render: render, solo: solo,
+    init: init, action: action, tick: tick, pub: pub, priv: priv, render: render, solo: solo, drop: drop,
     _letterOk: letterOk, _norm: norm
   };
 })();
