@@ -14,7 +14,7 @@
   var ROUND_MS = 30000, RESULT_MS = 0, ROUNDS = 5;
   var COLORS = ["#37d0a0", "#ff8a5b", "#6ba6ff", "#f4cf7a", "#c78bff", "#ff6a9c"];
   var CATS = [
-    { key: "name", label: "اسم", icon: "🧑" },
+    { key: "name", label: "اسم", icon: "👤" },
     { key: "thing", label: "حاجة", icon: "📦" },
     { key: "country", label: "بلاد", icon: "🌍" },
     { key: "animal", label: "حيوان", icon: "🐘" },
@@ -445,6 +445,7 @@
       } else {
         inst.mid.innerHTML = "";
       }
+      inst.mid.style.display = inst.mid.children.length ? "flex" : "none";
       inst.mid.querySelectorAll("[data-act]").forEach(function (b) {
         b.addEventListener("click", function (e) {
           e.preventDefault();
