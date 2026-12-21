@@ -72,7 +72,9 @@ function Od(e,r,u){const a=Math.floor(e.sampleRate*r),o=e.createBuffer(1,a,e.sam
     this.inGoal=!1;
     if(o==="goal"){
       b.x=bx,b.y=by,b.z=Qe,b.vx=vx*.92,b.vy=vy*.92,b.vz=vz*.92,
-      this.inGoal=!0,this.shake=2,this.shakeT=.26;
+      this.inGoal=!0,this.shake=2,this.shakeT=.26,
+      /* الشبكة بتتهز من أول لحظة الكورة تدخل، مش لما توصل لآخرها */
+      this.ripple(bx,by,Math.min(1.15,.7+(f.power||.8)*.45));
     }else if(o==="saved"){
       const k=this.keeperPos();
       let dir=bx-k.x>=0?1:-1;
@@ -164,7 +166,7 @@ function Od(e,r,u){const a=Math.floor(e.sampleRate*r),o=e.createBuffer(1,a,e.sam
 
   tickFx(dt){
     const f=this.netFx;
-    if(f&&f.on&&(f.t+=dt,f.t>1.8))f.on=!1,f.amp=0;
+    if(f&&f.on&&(f.t+=dt,f.t>2.4))f.on=!1,f.amp=0;
     if(!this.flight.active&&this.trail.length&&(this.trailFade=(this.trailFade||0)+dt)>.028)this.trailFade=0,this.trail.shift();
     this.shakeT>0&&(this.shakeT-=dt,this.shakeT<=0&&(this.shakeT=0,this.shake=0));
   }
@@ -256,6 +258,8 @@ function Od(e,r,u){const a=Math.floor(e.sampleRate*r),o=e.createBuffer(1,a,e.sam
       this.pendingResult = null;
       this.kickAt = 0;
       this.acting = "shoot";
+      this.zoneMode = false;      // الحارس بيختار ناحية جوه الجون
+      this.zonePick = null;
 
       // The base class bound its own pointer handlers. Swap them for ones that
       // also tell the room what happened.
@@ -274,9 +278,10 @@ function Od(e,r,u){const a=Math.floor(e.sampleRate*r),o=e.createBuffer(1,a,e.sam
           if (canvas.setPointerCapture) { try { canvas.setPointerCapture(ev.pointerId); } catch (e) {} }
           return;
         }
-        // The keeper no longer taps the goal: the room sends one of three
-        // zones while the shooter is still aiming, so there is no race
-        // against a ball that arrives in under a second.
+        // الحارس بيدوس جوه الجون على الناحية اللي عاوز يترمي فيها.
+        if (self.zoneMode && self.ophase === "aim" && self.isKeeper) {
+          self.pickZoneAt(p.x, p.y);
+        }
       };
       this.onMove = function (ev) {
         if (!self.drag.on || self.ophase !== "aim") return;
@@ -315,6 +320,62 @@ function Od(e,r,u){const a=Math.floor(e.sampleRate*r),o=e.createBuffer(1,a,e.sam
       };
     }
 
+    /* ---- نواحي الحارس جوه الجون --------------------------------------
+       تلات أعمدة على شبكة الجون نفسها (شمال / النص / يمين). الحارس بيدوس
+       على العمود اللي عاوز يترمي فيه، والمضيف هو اللي بيحسب التصدي. */
+    zoneFromX(x) {
+      var edge = 1.22;
+      if (x <= -edge) return "left";
+      if (x >= edge) return "right";
+      return "center";
+    }
+
+    pickZoneAt(px, py) {
+      var w = this.unproject(px, py, Qe);
+      var z = this.zoneFromX(w.x);
+      this.setZonePick(z);
+      if (this.opts.onZone) this.opts.onZone(z);
+    }
+
+    setZonePick(z) {
+      this.zonePick = z === "left" || z === "right" ? z : z === "center" ? "center" : null;
+      this.emitHud();
+    }
+
+    drawZones(ctx) {
+      var half = Dt / 2, edge = 1.22, z = Qe - 0.03;
+      var edges = [-half, -edge, edge, half];
+      var names = ["شمال", "النص", "يمين"];
+      var keys = ["left", "center", "right"];
+      for (var i = 0; i < 3; i++) {
+        var x0 = edges[i], x1 = edges[i + 1];
+        var a = this.project(x0, 0.02, z), b = this.project(x1, 0.02, z),
+            c = this.project(x1, rn - 0.02, z), d = this.project(x0, rn - 0.02, z);
+        var on = this.zonePick === keys[i];
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y);
+        ctx.closePath();
+        ctx.fillStyle = on ? "rgba(244,207,122,.30)" : "rgba(120,200,255,.10)";
+        ctx.fill();
+        ctx.setLineDash(on ? [] : [6, 5]);
+        ctx.lineWidth = on ? 2.5 : 1.4;
+        ctx.strokeStyle = on ? "rgba(255,225,150,.95)" : "rgba(150,215,255,.45)";
+        ctx.stroke();
+        ctx.setLineDash([]);
+        var mx = (a.x + b.x) / 2, my = a.y + (c.y - a.y) * 0.84;
+        var fs = Math.max(10, Math.min(19, Math.abs(b.x - a.x) * 0.22));
+        ctx.font = "700 " + fs.toFixed(0) + "px 'GT America', system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = on ? "#fff3d0" : "rgba(220,240,255,.74)";
+        ctx.shadowColor = "rgba(0,0,0,.65)";
+        ctx.shadowBlur = 6;
+        ctx.fillText(names[i], mx, my);
+        ctx.restore();
+      }
+    }
+
     shoot() {
       if (this.ophase !== "aim" || !this.canAim) return;
       var s = this.shotFromDrag();
@@ -327,6 +388,8 @@ function Od(e,r,u){const a=Math.floor(e.sampleRate*r),o=e.createBuffer(1,a,e.sam
     arm(isShooter, isKeeper) {
       this.isShooter = !!isShooter;
       this.isKeeper = !!isKeeper;
+      this.zoneMode = !!isKeeper;
+      this.zonePick = null;
       this.canAim = !!isShooter;
       this.dived = false;
       this.pendingResult = null;
@@ -428,6 +491,7 @@ function Od(e,r,u){const a=Math.floor(e.sampleRate*r),o=e.createBuffer(1,a,e.sam
       else if (this.ophase === "fly") this.phase = this.isKeeper ? "fly-save" : "fly-shoot";
       else this.phase = "result";
       super.draw();
+      if (this.zoneMode && this.ophase === "aim") this.drawZones(this.ctx);
     }
 
     destroy() {

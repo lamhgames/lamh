@@ -1644,15 +1644,10 @@
         '<div class="pk-bar">' +
           '<button type="button" class="pk-sound" data-act="sound" aria-label="' + (app.muted ? "شغّل الصوت" : "اكتم الصوت") + '">' + (app.muted ? "🔇" : "🔊") + "</button>" +
           '<div class="pk-score" id="penMatch" style="direction:rtl;font-size:15px"></div>' +
-          '<span style="width:44px"></span>' +
+          '<button type="button" class="pk-sound" data-act="fs" aria-label="ملء الشاشة" title="ملء الشاشة">⛶</button>' +
         "</div>" +
         '<div class="pk-rounds" id="penDots"></div>' +
         '<div class="pk-stage"><canvas class="pk-canvas" id="penCanvas"></canvas><div id="penFlash"></div></div>' +
-        '<div class="pk-zones" id="penZones" hidden>' +
-          '<button type="button" class="pk-zone" data-act="zone" data-val="left">⬅ شمال</button>' +
-          '<button type="button" class="pk-zone" data-act="zone" data-val="center">النص</button>' +
-          '<button type="button" class="pk-zone" data-act="zone" data-val="right">يمين ➡</button>' +
-        '</div>' +
         '<div class="pk-foot">' +
           '<p class="pk-hint" id="penHint"></p>' +
           '<button type="button" class="pk-curve" id="penCurve" data-act="curve">كورة ملولبة</button>' +
@@ -1689,7 +1684,9 @@
       var canvas = document.getElementById("penCanvas");
       pen.engine = new window.Penalty3D.Online(canvas, {
         onHud: function () {},
-        onShot: function (s) { penSendShot(s); }
+        onShot: function (s) { penSendShot(s); },
+        // الحارس بيدوس جوه الجون على الناحية اللي عاوزها
+        onZone: function (z) { penSendZone(z); }
       });
       if (window.ResizeObserver) {
         pen.ro = new ResizeObserver(function () { penResize(); });
@@ -1726,13 +1723,6 @@
     if (zone !== "left" && zone !== "right") zone = "center";
     if (app.isHost) penPick(app.meId, { zone: zone });
     else if (app.conn && app.conn.open) app.conn.send({ t: "act", a: "pick", zone: zone });
-    var zones = document.getElementById("penZones");
-    if (zones) {
-      var btns = zones.querySelectorAll(".pk-zone");
-      for (var i = 0; i < btns.length; i++) {
-        btns[i].classList.toggle("is-on", btns[i].getAttribute("data-val") === zone);
-      }
-    }
     var hint = document.getElementById("penHint");
     if (hint) hint.textContent = "اخترت " + penZoneName(zone) + " — استنى التسديدة.";
   }
@@ -1753,7 +1743,7 @@
       if (me.role === "shooter") return "اسحب بإصبعك ناحية الهدف وارمي. سحب أطول = تسديدة أقوى.";
       if (me.role === "keeper") {
         return me.pick ? "اخترت " + penZoneName(me.pick) + " — استنى التسديدة. لو جت في نفس الناحية بتتصدى." :
-          "انت الحارس. اختار ناحية من التلاتة تحت: شمال، النص، أو يمين. الكورة اللي في نفس الناحية بتتصدى.";
+          "انت الحارس. دوس جوه الجون على الناحية اللي عاوز تترمي فيها: شمال، النص، أو يمين. الكورة اللي في نفس الناحية بتتصدى.";
       }
       return playerName(st.shooter) + " بيسدد قدام " + playerName(st.keeper) + "…";
     }
@@ -1824,18 +1814,11 @@
       curveBtn.disabled = !(st.phase === "aim" && me.role === "shooter");
     }
 
-    // زراير الحارس: تلات مناطق، بيختار واحدة قبل التسديدة
-    var zones = document.getElementById("penZones");
-    if (zones) {
-      var isKeeper = me.role === "keeper";
-      zones.hidden = !isKeeper || st.phase === "end";
-      var picked = me.pick || null;
-      var zbtns = zones.querySelectorAll(".pk-zone");
-      for (var zi = 0; zi < zbtns.length; zi++) {
-        var zval = zbtns[zi].getAttribute("data-val");
-        zbtns[zi].classList.toggle("is-on", isKeeper && picked === zval);
-        zbtns[zi].disabled = !(isKeeper && st.phase === "aim");
-      }
+    // نواحي الحارس بقت جوه الجون على الكانفس: بنقول للمحرك اختار إيه
+    if (eng) {
+      var isKeeper2 = me.role === "keeper";
+      eng.zoneMode = isKeeper2 && st.phase === "aim";
+      if (isKeeper2 && me.pick && eng.zonePick !== me.pick) eng.setZonePick(me.pick);
     }
 
     var card = document.getElementById("penScoreCard");
@@ -2015,6 +1998,7 @@
     if (act === "pickgame") return restart();
     if (act === "home") return leaveRoom();
     if (act === "zone") return penSendZone(val);
+    if (act === "fs") return toggleFullscreen();
     if (act === "curve") {
       if (pen && pen.engine && app.room && app.room.state) {
         pen.engine.setCurve(!pen.engine.curve);
@@ -2047,6 +2031,21 @@
       pushRoom();
       return;
     }
+  }
+
+  /* ملء الشاشة من جوه اللعبة: زرار الصفحة لو موجود، وإلا طلب مباشر */
+  function toggleFullscreen() {
+    var btn = document.getElementById("fsToggle");
+    if (btn) { btn.click(); return; }
+    var doc = document, root = doc.documentElement;
+    var on = doc.fullscreenElement || doc.webkitFullscreenElement;
+    try {
+      if (on) {
+        if (doc.exitFullscreen) doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+      } else if (root.requestFullscreen) root.requestFullscreen({ navigationUI: "hide" });
+      else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+    } catch (e) {}
   }
 
   function copyText(text, okMsg) {

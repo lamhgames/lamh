@@ -414,6 +414,7 @@
     addTube(F, 0, 0, TABLE_TOP - TABLE_TH + 0.040, TABLE_R, 0.015, SEG, WOOD_L, 1);
 
     /* السطح: خشب لبره، حلقة نحاس، وجوّه لبد */
+    var topStart = F.length;
     for (i = 0; i < 5; i++) {
       var r0 = 0.688 + i * 0.0224;
       addRing(F, 0, 0, TABLE_TOP + 0.0006, r0, r0 + 0.0224, SEG, i % 2 ? WOOD_G1 : WOOD_G2, 1);
@@ -424,6 +425,7 @@
     addRing(F, 0, 0, TABLE_TOP + 0.0022, 0.300, 0.560, SEG, FELT, 1);
     addRing(F, 0, 0, TABLE_TOP + 0.0026, 0.150, 0.300, SEG, rgb("#20544a"), 1);
     addDisc(F, 0, 0, TABLE_TOP + 0.0030, 0.150, 18, FELT_L, 1);
+    return topStart;
   }
 
   Scene.prototype.setup = function (seats, myId, st, me) {
@@ -434,7 +436,8 @@
     var F = [], n = this.ids.length, i, k;
     this.static = F; this.heads = []; this.seatG = []; this.cardHit = [];
     buildRoom(F);
-    buildTable(F);
+    this.topFrom = buildTable(F);
+    this.topTo = F.length;
 
     for (k = 0; k < n; k++) {
       var ax = this.axes(k);
@@ -459,12 +462,20 @@
       var hipZ = SEAT_H + 0.02;
       this.seatG[k] = { ax: ax, torso: torso, skin: skin, shirt: shirt, trouser: trouser, hair: hair };
       if (k !== this.myIdx) {
+        /* صدر، كتفين، ورقبة — الجسم قاعد مايل للطربيزة مش كورة واحدة */
         addSphere(F, [torso[0], torso[1], hipZ + 0.34], [0.235, 0.175, 0.30], 8, 4, shirt, 1);
+        addSphere(F, [torso[0], torso[1] - 0.015, hipZ + 0.505], [0.252, 0.17, 0.15], 8, 3, shirt, 1);
+        for (var sd2 = -1; sd2 <= 1; sd2 += 2) {
+          addSphere(F, [torso[0] + ax.r[0] * 0.207 * sd2, torso[1] + ax.r[1] * 0.207 * sd2, hipZ + 0.485],
+            [0.086, 0.08, 0.082], 6, 3, shirt, 1);
+        }
+        addTube(F, torso[0], torso[1] - 0.015, hipZ + 0.575, 0.055, 0.085, 8, skin, 1);
+        addDisc(F, torso[0], torso[1] - 0.015, hipZ + 0.655, 0.055, 8, skin, 1);
         /* ودن */
         var ear = this.seatPos(k, SEAT_R - 0.20, HEAD_Z);
         for (var e2 = -1; e2 <= 1; e2 += 2) {
           F.push({
-            kind: "dot", r: 0.028, c: css(mix(skin, [0, 0, 0], 0.18)), layer: 1,
+            kind: "dot", r: 0.028, c: css(mix(skin, [0, 0, 0], 0.18)), layer: 1, ear: true,
             p: [ear[0] + ax.r[0] * 0.115 * e2, ear[1] + ax.r[1] * 0.115 * e2, HEAD_Z + 0.005]
           });
         }
@@ -473,6 +484,7 @@
           kind: "head", p: hp, r: HEAD_R, layer: 1, idx: k,
           skin: css(skin), lit: css(lighter(skin, 1.22)), dark: css(mix(skin, [0, 0, 0], 0.28)),
           hair: css(hair), brow: css(mix(hair, [0, 0, 0], 0.2)),
+          style: k % 3, glasses: k % 4 === 2, beard: k % 5 === 3,
           gx: 0, gy: 0, wink: 0
         });
       }
@@ -545,7 +557,7 @@
     list.push({ kind: "bone", a: a, b: b, w0: w0, w1: w1, c: css(col), hl: css(lighter(col, 1.35)), layer: layer });
   }
 
-  Scene.prototype.pushPlayer = function (list, k) {
+  Scene.prototype.pushPlayer = function (list, k, noArms) {
     var g = this.seatG[k];
     if (!g) return;
     var ax = g.ax, an = this.anim(k), hipZ = SEAT_H + 0.02, s;
@@ -560,8 +572,9 @@
     var rx = this.reaction(k);
     var rk = rx ? (rx.t < 0.45 ? sin(rx.t / 0.45 * PI) * 0.035 : 0) : 0;
 
-    /* دراعات: كتف ← كوع ← ايد على الطربيزة */
-    for (s = -1; s <= 1; s += 2) {
+    /* دراعات: كتف ← كوع ← ايد على الطربيزة. ولما الواحد يبص تحت الطربيزة
+       الأيدين اللي فوق السطح بتتشال خالص — مفيش إيد ولا وش. */
+    for (s = -1; s <= 1 && !noArms; s += 2) {
       var sh = [g.torso[0] + ax.r[0] * 0.21 * s, g.torso[1] + ax.r[1] * 0.21 * s, hipZ + 0.46];
       var el = this.seatPos(k, SEAT_R - 0.44, hipZ + 0.30);
       el = [el[0] + ax.r[0] * 0.28 * s, el[1] + ax.r[1] * 0.28 * s, el[2]];
@@ -592,12 +605,20 @@
            بتنثني بدل ما تبقى خط طويل مفرود. */
         var reach = q1 * (1 - q4);
         el = lerp3(el, [lerp(sh[0], tp[0], 0.42), lerp(sh[1], tp[1], 0.42), 0.97], reach);
-      } else if (rk && s === (sideTo > 0 ? -1 : 1)) {
+      } else if (rk && !(rx && rx.kind === "kick") && s === (sideTo > 0 ? -1 : 1)) {
         hd = [hd[0], hd[1], hd[2] + rk];
       }
-      bone(list, sh, el, 0.105, 0.08, g.shirt, 1);
-      bone(list, el, hd, 0.08, 0.058, g.skin, 1);
-      list.push({ kind: "dot", r: 0.046, c: css(mix(g.skin, [255, 255, 255], 0.06)), layer: 1, bias: 0.10, p: hd });
+      /* كم القميص لحد الرسغ، وبعدها إيد مفرودة على الطربيزة */
+      var wr = lerp3(el, hd, 0.62);
+      bone(list, sh, el, 0.115, 0.088, g.shirt, 1);
+      bone(list, el, wr, 0.088, 0.07, g.shirt, 1);
+      bone(list, wr, hd, 0.068, 0.052, g.skin, 1);
+      /* الإيد: كف مفرود وصوابع ناحية وسط الطربيزة */
+      var hdir = unit([-hd[0], -hd[1], 0]);
+      list.push({
+        kind: "hand", p: hd, q: [hd[0] + hdir[0] * 0.095, hd[1] + hdir[1] * 0.095, hd[2]],
+        r: 0.05, c: css(mix(g.skin, [255, 255, 255], 0.06)), layer: 1, bias: 0.10
+      });
     }
 
     /* رجلين تحت الطربيزة */
@@ -620,12 +641,15 @@
         ankle = [knee[0] + dd[0] * shinLen, knee[1] + dd[1] * shinLen, knee[2] + dd[2] * shinLen];
       }
       if (rk) { ankle = [ankle[0] + ax.r[0] * rk * s, ankle[1] + ax.r[1] * rk * s, ankle[2] + rk * 0.3]; }
-      bone(list, hip, knee, 0.235, 0.165, g.trouser, 0.5);
-      bone(list, knee, ankle, 0.165, 0.115, g.trouser, 0.5);
+      /* الرجلين تحت السطح. ولما الواحد يبص تحت الطربيزة بيرتفعوا فوق
+         جسم الطربيزة نفسه عشان يبانوا فعلاً. */
+      var legLayer = noArms ? 1.9 : 0.5;
+      bone(list, hip, knee, 0.235, 0.165, g.trouser, legLayer);
+      bone(list, knee, ankle, 0.165, 0.115, g.trouser, legLayer);
       /* الجزمة */
       var sa = Math.atan2(ankle[1] - knee[1], ankle[0] - knee[0]);
-      addBox(list, ankle[0] + cos(sa) * 0.05, ankle[1] + sin(sa) * 0.05, ankle[2] - 0.06, 0.095, 0.215, 0.06, sa, rgb("#1d2029"), 0.5);
-      addBox(list, ankle[0] + cos(sa) * 0.05, ankle[1] + sin(sa) * 0.05, ankle[2] - 0.075, 0.10, 0.225, 0.022, sa, rgb("#0f1116"), 0.5);
+      addBox(list, ankle[0] + cos(sa) * 0.05, ankle[1] + sin(sa) * 0.05, ankle[2] - 0.06, 0.095, 0.215, 0.06, sa, rgb("#1d2029"), legLayer);
+      addBox(list, ankle[0] + cos(sa) * 0.05, ankle[1] + sin(sa) * 0.05, ankle[2] - 0.075, 0.10, 0.225, 0.022, sa, rgb("#0f1116"), legLayer);
     }
   };
 
@@ -665,6 +689,18 @@
       list.push({ z: dc[2] - (it.bias || 0), layer: layer, dot: [ds[0], ds[1], max(0.8, it.r * cam.focal / max(0.3, dd))], c: it.c });
       return;
     }
+    if (it.kind === "hand") {
+      var hp = cam.toCam(it.p), fq2 = cam.toCam(it.q);
+      if (hp[2] < NEAR || fq2[2] < NEAR) return;
+      var hsp = cam.project(hp), hfp = cam.project(fq2);
+      if (!hsp || !hfp) return;
+      var hdist = sqrt(hp[0] * hp[0] + hp[1] * hp[1] + hp[2] * hp[2]);
+      list.push({
+        z: hp[2] - (it.bias || 0), layer: layer, hand: { c: it.c, ang: Math.atan2(hfp[1] - hsp[1], hfp[0] - hsp[0]) },
+        x: hsp[0], y: hsp[1], r: it.r * cam.focal / max(0.3, hdist)
+      });
+      return;
+    }
     if (it.kind === "face") {
       var fq = [], fz = 0;
       for (i = 0; i < 4; i++) {
@@ -697,20 +733,83 @@
     list.push({ z: zs / cl.length - (it.bias || 0), layer: layer, poly: p2, c: it.c });
   };
 
+  /* الوش: راس بشكل أهدى من كورة — دقن، شعر بستايلات مختلفة، عينين
+     ونظارة لبعض اللاعبين. الغمزة (o.wink) بتقفل عين واحدة زي ما هي. */
   function drawHead(ctx, o, x, y, r) {
     if (r < 1.1) return;
+    var st = o.style || 0, s, ex, ey, cx2;
+    /* ظل الرقبة تحت الدقن */
+    ctx.fillStyle = "rgba(0,0,0,.30)";
+    ctx.beginPath();
+    if (ctx.ellipse) ctx.ellipse(x, y + r * 1.0, r * 0.46, r * 0.17, 0, 0, PI * 2);
+    else ctx.arc(x, y + r * 0.95, r * 0.4, 0, PI * 2);
+    ctx.fill();
+    /* الشعر من ورا */
     ctx.fillStyle = o.hair;
-    ctx.beginPath(); ctx.arc(x, y - r * 0.04, r * 1.03, 0, PI * 2); ctx.fill();
+    ctx.beginPath();
+    if (st === 1) {
+      if (ctx.ellipse) ctx.ellipse(x, y - r * 0.06, r * 1.12, r * 1.06, 0, 0, PI * 2);
+      else ctx.arc(x, y, r * 1.08, 0, PI * 2);
+    } else if (st === 2) {
+      if (ctx.ellipse) ctx.ellipse(x, y - r * 0.10, r * 1.05, r * 0.95, 0, 0, PI * 2);
+      else ctx.arc(x, y, r * 1.0, 0, PI * 2);
+    } else {
+      ctx.arc(x, y - r * 0.04, r * 1.03, 0, PI * 2);
+    }
+    ctx.fill();
+    /* الوش نفسه: بيضاوي أضيق من الكورة */
     var g = ctx.createRadialGradient(x - r * 0.32, y - r * 0.38, r * 0.06, x, y + r * 0.15, r * 1.15);
     g.addColorStop(0, o.lit); g.addColorStop(0.55, o.skin); g.addColorStop(1, o.dark);
     ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, PI * 2); ctx.fill();
+    ctx.beginPath();
+    if (ctx.ellipse) ctx.ellipse(x, y + r * 0.04, r * 0.94, r * 1.0, 0, 0, PI * 2);
+    else ctx.arc(x, y, r, 0, PI * 2);
+    ctx.fill();
+    /* دقن أوضح لو اللاعب بدقن */
+    if (o.beard) {
+      ctx.save();
+      ctx.beginPath();
+      if (ctx.ellipse) ctx.ellipse(x, y + r * 0.04, r * 0.94, r * 1.0, 0, 0, PI * 2);
+      else ctx.arc(x, y, r, 0, PI * 2);
+      ctx.clip();
+      ctx.fillStyle = o.hair;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      if (ctx.ellipse) ctx.ellipse(x, y + r * 0.62, r * 0.62, r * 0.42, 0, 0, PI * 2);
+      else ctx.arc(x, y + r * 0.6, r * 0.5, 0, PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+    /* الشعر اللي على الجبهة */
     ctx.save();
-    ctx.beginPath(); ctx.arc(x, y, r * 0.99, 0, PI * 2); ctx.clip();
+    ctx.beginPath();
+    if (ctx.ellipse) ctx.ellipse(x, y + r * 0.04, r * 0.94, r * 1.0, 0, 0, PI * 2);
+    else ctx.arc(x, y, r, 0, PI * 2);
+    ctx.clip();
     ctx.fillStyle = o.hair;
-    ctx.beginPath(); ctx.arc(x - r * 0.04, y - r * 1.32, r * 1.0, 0, PI * 2); ctx.fill();
+    if (st === 1) {
+      /* غرة على جنب */
+      ctx.beginPath();
+      ctx.moveTo(x - r * 1.0, y - r * 1.25);
+      ctx.lineTo(x + r * 1.0, y - r * 1.25);
+      ctx.lineTo(x + r * 1.0, y - r * 0.52);
+      ctx.quadraticCurveTo(x + r * 0.1, y - r * 0.14, x - r * 0.72, y - r * 0.62);
+      ctx.closePath();
+      ctx.fill();
+    } else if (st === 2) {
+      /* شعر قصير لورا، بيبان منه الجبهة */
+      ctx.beginPath();
+      ctx.arc(x - r * 0.02, y - r * 1.12, r * 1.0, 0, PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(x - r * 0.04, y - r * 1.20, r * 0.98, 0, PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
-    var ex = r * 0.34, ey = y - r * 0.02;
+
+    ex = r * 0.34; ey = y - r * 0.02;
     if (r < 8) {
       ctx.fillStyle = "#20160e";
       ctx.beginPath();
@@ -719,8 +818,8 @@
       ctx.fill();
       return;
     }
-    for (var s = -1; s <= 1; s += 2) {
-      var cx2 = x + s * ex + o.gx * r * 0.4;
+    for (s = -1; s <= 1; s += 2) {
+      cx2 = x + s * ex + o.gx * r * 0.4;
       if (o.wink === s) {
         ctx.strokeStyle = "#3a2418";
         ctx.lineWidth = max(1, r * 0.075);
@@ -740,7 +839,13 @@
       ctx.beginPath();
       ctx.arc(cx2 + o.gx * r * 0.2, ey + o.gy * r * 0.16, r * 0.088, 0, PI * 2);
       ctx.fill();
+      /* لمعة صغيرة في العين */
+      ctx.fillStyle = "rgba(255,255,255,.75)";
+      ctx.beginPath();
+      ctx.arc(cx2 + o.gx * r * 0.2 - r * 0.03, ey + o.gy * r * 0.16 - r * 0.035, r * 0.03, 0, PI * 2);
+      ctx.fill();
     }
+    /* حواجب */
     ctx.strokeStyle = o.brow;
     ctx.lineWidth = max(1, r * 0.055);
     ctx.lineCap = "round";
@@ -748,18 +853,38 @@
     ctx.moveTo(x - ex - r * 0.15, ey - r * 0.25); ctx.lineTo(x - ex + r * 0.14, ey - r * 0.29);
     ctx.moveTo(x + ex - r * 0.14, ey - r * 0.29); ctx.lineTo(x + ex + r * 0.15, ey - r * 0.25);
     ctx.stroke();
+    /* مناخير */
     ctx.strokeStyle = o.dark;
     ctx.lineWidth = max(1, r * 0.05);
     ctx.beginPath();
     ctx.moveTo(x + o.gx * r * 0.25, ey + r * 0.14);
     ctx.lineTo(x + o.gx * r * 0.3, ey + r * 0.32);
     ctx.stroke();
+    /* بق */
     ctx.strokeStyle = "#6b3a30";
     ctx.lineWidth = max(1, r * 0.055);
     ctx.beginPath();
     ctx.moveTo(x - r * 0.17, ey + r * 0.56);
     ctx.quadraticCurveTo(x, ey + r * 0.66, x + r * 0.17, ey + r * 0.56);
     ctx.stroke();
+    /* نظارة لبعض اللاعبين — تفصيلة بتميزهم من غير ما تدل على حاجة */
+    if (o.glasses) {
+      ctx.strokeStyle = "rgba(30,38,48,.85)";
+      ctx.lineWidth = max(1, r * 0.035);
+      ctx.beginPath();
+      if (ctx.ellipse) {
+        ctx.ellipse(x - ex, ey, r * 0.26, r * 0.22, 0, 0, PI * 2);
+        ctx.moveTo(x + ex + r * 0.26, ey);
+        ctx.ellipse(x + ex, ey, r * 0.26, r * 0.22, 0, 0, PI * 2);
+      } else {
+        ctx.arc(x - ex, ey, r * 0.24, 0, PI * 2);
+        ctx.moveTo(x + ex + r * 0.24, ey);
+        ctx.arc(x + ex, ey, r * 0.24, 0, PI * 2);
+      }
+      ctx.moveTo(x - ex + r * 0.24, ey);
+      ctx.lineTo(x + ex - r * 0.24, ey);
+      ctx.stroke();
+    }
   }
 
   Scene.prototype.cardQuads = function (ch) {
@@ -796,6 +921,9 @@
     this.duckT += (want - this.duckT) * 0.15;
     if (abs(want - this.duckT) < 0.004) this.duckT = want;
     var dk = this.duckT;
+    /* تحت الطربيزة: الوشوش والأيدين اللي فوق السطح مش بتترسم خالص،
+       ولا الورق — عشان الغماز يغمز وحد يبص من غير ما يشوف حاجة. */
+    var hideUp = dk > 0.18, hideCards = dk > 0.55;
     cam.pos[2] = lerp(CAM_H, 0.50, dk);
     var camR = lerp(CAM_R, 1.40, dk);
     var myp = this.seatPos(this.myIdx, camR, 0);
@@ -812,11 +940,16 @@
     ctx.fillRect(0, 0, w, h);
 
     var list = [];
-    for (i = 0; i < this.static.length; i++) this._push3(list, this.static[i], this.static[i].p);
+    for (i = 0; i < this.static.length; i++) {
+      /* الودان جزء من الراس: بتختفي مع الوش لما الواحد يبص تحت الطربيزة.
+         وسطح الطربيزة نفسه بيتشال كمان، عشان البصة تبقى من تحت فعلاً. */
+      if (hideUp && (this.static[i].ear || (i >= this.topFrom && i < this.topTo))) continue;
+      this._push3(list, this.static[i], this.static[i].p);
+    }
 
     /* الورق اللي على الطربيزة. الورقة اللي بتنزل بتقع من فوق شوية قبل ما تستقر. */
     var cq = [];
-    for (i = 0; i < this.cards.length; i++) {
+    for (i = 0; i < (hideCards ? 0 : this.cards.length); i++) {
       var cd = this.cards[i], dz = 0, dropAt = this.cardDrop[cd.slot];
       if (dropAt != null) {
         var dEl = this.now - dropAt;
@@ -834,7 +967,7 @@
     for (i = 0; i < cq.length; i++) this._push3(list, cq[i], cq[i].p);
 
     /* الوشوش: عين الغماز بتبص على اللي اختاره، والعين اللي ناحيته هي اللي بتغمز */
-    for (i = 0; i < this.heads.length; i++) {
+    for (i = 0; i < (hideUp ? 0 : this.heads.length); i++) {
       var hd = this.heads[i], k = hd.idx, an = this.anim(k), g = this.seatG[k];
       hd.gx = 0; hd.gy = 0; hd.wink = 0;
       if (an && an.kind === "wink" && g) {
@@ -852,11 +985,11 @@
 
     /* الأطراف */
     var limbs = [];
-    for (i = 0; i < this.ids.length; i++) if (i !== this.myIdx) this.pushPlayer(limbs, i);
+    for (i = 0; i < this.ids.length; i++) if (i !== this.myIdx) this.pushPlayer(limbs, i, hideUp);
     for (i = 0; i < limbs.length; i++) this._push3(list, limbs[i], limbs[i].p);
 
     /* وهج تحت الكروت اللي لسه على الطربيزة */
-    if (this.st && this.st.phase === "pick") {
+    if (this.st && this.st.phase === "pick" && !hideCards) {
       for (i = 0; i < this.cardHit.length; i++) {
         list.push({ z: 1.0, layer: 2.2, dot: null, glowAt: [this.cardHit[i].cx, this.cardHit[i].cy] });
       }
@@ -920,6 +1053,26 @@
         ctx.lineTo(o.x1 - nx * h1 * 0.4 - 1.2, o.y1 - ny * h1 * 0.4 - 1.2);
         ctx.stroke();
         ctx.globalAlpha = 1;
+      } else if (o.hand) {
+        var hr = max(1.2, o.r), ha = o.hand.ang;
+        ctx.save();
+        ctx.translate(o.x, o.y);
+        ctx.rotate(ha);
+        ctx.fillStyle = o.hand.c;
+        ctx.beginPath();
+        if (ctx.ellipse) ctx.ellipse(0, 0, hr * 1.15, hr * 0.92, 0, 0, PI * 2);
+        else ctx.arc(0, 0, hr, 0, PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = o.hand.c;
+        ctx.lineWidth = max(1, hr * 0.4);
+        ctx.lineCap = "round";
+        for (var fi = -1.5; fi <= 1.5; fi += 1) {
+          ctx.beginPath();
+          ctx.moveTo(hr * 0.5, fi * hr * 0.4);
+          ctx.lineTo(hr * (1.12 - abs(fi) * 0.1), fi * hr * 0.58);
+          ctx.stroke();
+        }
+        ctx.restore();
       } else if (o.face) {
         drawCardFace(ctx, o.q, o.face);
       } else if (o.head) {
@@ -934,7 +1087,7 @@
       ctx.fillStyle = dg;
       ctx.fillRect(0, 0, w, h);
     }
-    this.labels(ctx);
+    if (!hideUp) this.labels(ctx);
     var glow = ctx.createRadialGradient(w * 0.5, h * 0.42, 0, w * 0.5, h * 0.45, max(w, h) * 0.7);
     glow.addColorStop(0, "rgba(255,214,150,.12)");
     glow.addColorStop(0.42, "rgba(255,200,140,.035)");
@@ -1048,7 +1201,8 @@
     var g = {
       type: "wink", seats: ids.slice(), slotVals: [], picks: {}, winker: null,
       down: {}, out: {}, phase: "pick", events: [], seq: 0, log: [], winner: null,
-      acc: null, accUntil: 0, lastWinkAt: 0, winkedAt: {}, startedAt: Date.now()
+      acc: null, accUntil: 0, lastWinkAt: 0, winkedAt: {}, startedAt: Date.now(),
+      silent: {}, lastDown: null
     };
     deal(g);
     log(g, "افردنا " + ids.length + " ورقة على الطربيزة. كل واحد يختار ورقته بنفسه.");
@@ -1086,6 +1240,7 @@
       if (g.seats.indexOf(k) < 0) { delete g.picks[k]; changed = true; }
     }
     for (k in g.winkedAt) if (g.seats.indexOf(k) < 0) delete g.winkedAt[k];
+    if (g.silent) for (k in g.silent) if (g.seats.indexOf(k) < 0) delete g.silent[k];
     if (g.phase === "pick" && g.seats.length && pickedCount(g) >= g.seats.length) {
       g.phase = "play";
       log(g, "كل واحد شاف ورقته. اللعبة بدأت.");
@@ -1138,13 +1293,19 @@
     if (msg.a === "down") {
       if (g.phase !== "play") return false;
       if (g.down[pid] || g.out[pid]) return false;
+      var wasWinked = !!g.winkedAt[pid];
       g.down[pid] = true;
+      g.lastDown = { id: pid, at: now };
       /* الغماز يقدر ينزّل ورقته في أي وقت زي أي حد. وآخر واحد يفضل في
          الدور هو اللي عليه يقول مين الغماز — سواء كان حد غمزله أو لأ.
-         اللي ينزّل ورقته بدري بيمشي من غير سؤال، عشان الغماز ميتكشفش. */
+         ولو حد نزّل ورقته من غير ما الغماز يغمزله، بيجيله سؤال هادي
+         «مين غمزلك؟» يقدر يختار اسم أو يعدّي، ومحدش يعرف إنه هو. */
       if (g.winker && pid !== g.winker && alive(g).length === 0) {
         g.acc = { by: pid };
         g.accUntil = now + ACCUSE_MS;
+      } else if (!wasWinked && g.winker && pid !== g.winker) {
+        if (!g.silent) g.silent = {};
+        g.silent[pid] = "ask";
       }
       log(g, nameOf(g, pid) + " نزّل ورقته.");
       checkEnd(g);
@@ -1176,6 +1337,29 @@
       checkEnd(g);
       return true;
     }
+
+    /* السؤال الهادي: اللي نزّل ورقته من غير ما حد يغمزله يقدر يقول مين
+       غمزله. مفيش أي حاجة بتتكتب في اللوج ولا بتتبعت للغرفة لما يدوس،
+       عشان محدش يعرف مين اللي اختار. لو صح الغماز اتكشف، ولو غلط مفيش
+       أي أثر — بس الفرصة بتخلص. */
+    if (msg.a === "saccuse") {
+      if (!g.silent || g.silent[pid] !== "ask" || g.winner || g.phase === "over") return false;
+      var sguess = msg.to;
+      if (!sguess || g.seats.indexOf(sguess) < 0 || sguess === pid) return false;
+      g.silent[pid] = "done";
+      if (sguess === g.winker) {
+        g.winner = "others";
+        g.phase = "over";
+        g.acc = null;
+        log(g, "الغماز اتكشف — كان " + nameOf(g, g.winker) + ".");
+      }
+      return true;
+    }
+    if (msg.a === "spass") {
+      if (!g.silent || g.silent[pid] !== "ask") return false;
+      g.silent[pid] = "done";
+      return true;
+    }
     return false;
   }
 
@@ -1185,6 +1369,7 @@
       type: "wink", seats: g.seats.slice(), phase: g.phase, picks: g.picks,
       down: g.down, out: g.out, seq: g.seq, events: g.events.slice(),
       log: g.log.slice(-8), winner: g.winner, accBy: g.acc ? g.acc.by : null,
+      lastDown: g.lastDown || null,
       startedAt: g.startedAt, cooldown: COOLDOWN,
       pickCount: pickedCount(g), maxPlayers: MAX_PLAYERS
     };
@@ -1206,6 +1391,8 @@
       down: !!g.down[id], out: !!g.out[id],
       winkedSeq: wa ? wa.s : 0, winkKind: wa ? wa.kind : null,
       accuse: !!(g.acc && g.acc.by === id),
+      silentAsk: !!(g.silent && g.silent[id] === "ask") && !g.winner && g.phase !== "over",
+      wasWinked: !!g.winkedAt[id],
       canAct: isW && g.phase === "play" && !g.winner && !g.down[id],
       neighbors: isW ? neighbors(g, id) : [],
       targets: isW ? g.seats.filter(function (x) { return x !== id && !g.down[x] && !g.out[x]; }) : [],
@@ -1214,7 +1401,7 @@
   }
 
   /* ---------- الشاشة ---------- */
-  var WK = { scene: null, lastSeq: 0, ackSeq: 0, round: "", coolUntil: 0, pickKind: "wink", refresh: null };
+  var WK = { scene: null, lastSeq: 0, ackSeq: 0, round: "", coolUntil: 0, pickKind: "wink", refresh: null, lastDownAt: 0, flashTimer: 0 };
 
   var PIPS_GRID = {
     0: [], 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8]
@@ -1238,20 +1425,63 @@
     });
   }
 
+  /* شرح اللعبة: بيطلع أول مرة حد يفتح غمزة على الجهاز، وبيقدر يفتحه
+     تاني في أي وقت من زرار «؟» فوق. */
+  function howHtml() {
+    return '<div class="wk-how" id="wkHow" hidden>' +
+      '<div class="wk-how-card">' +
+        '<b>غمزة — إزاي بتتلعب</b>' +
+        "<ol>" +
+          "<li>كل واحد بياخد ورقة من على الطربيزة. اللي معاه <b>١ و ١</b> هو <b>الغماز</b> — وهو الوحيد اللي يعرف نفسه.</li>" +
+          "<li>الغماز بيغمز لواحد: عين (وشه بيلف ناحيته)، أو رجل / إيد للي قاعد جنبه تحت الطربيزة.</li>" +
+          "<li>اللي حس إنه اتغمز ينزّل ورقته ويسيب الدور — من غير ما يقول مين غمزه.</li>" +
+          "<li>آخر واحد فاضل في الدور بيتسأل «مين الغماز؟». لو عرف، الغماز اتكشف. لو غلط، بيخرج من الدور.</li>" +
+          "<li>الغماز يكسب لو الكل نزّل ورقه من غير ما حد يعرفه. ويقدر ينزّل ورقته هو كمان في أي وقت.</li>" +
+          "<li>زر «تحت الطربيزة» بيوريك الأرجل بس — مفيش وشوش ولا إيدين فوق السطح.</li>" +
+        "</ol>" +
+        '<button type="button" class="wk-how-go" data-wk="howclose">فهمت — يلا نلعب</button>' +
+      "</div></div>";
+  }
+
   function shellHtml(st, me, ctx) {
     return '<div class="wk">' +
       '<div class="wk-stage">' +
         '<canvas class="wk-cv"></canvas>' +
-        '<div class="wk-top"><span class="wk-chip">غمزة</span><span class="wk-chip" id="wkAlive"></span></div>' +
+        '<div class="wk-top">' +
+          '<span class="wk-chip">غمزة</span>' +
+          '<span class="wk-top-r">' +
+            '<span class="wk-chip" id="wkAlive"></span>' +
+            '<button type="button" class="wk-ico" data-wk="how" aria-label="شرح اللعبة" title="شرح اللعبة">؟</button>' +
+            '<button type="button" class="wk-ico" data-wk="fs" aria-label="ملء الشاشة" title="ملء الشاشة">⛶</button>' +
+          "</span>" +
+        "</div>" +
         '<div class="wk-mine"><span class="wk-mine-t" id="wkMineT">ورقتك</span><span id="wkMine"></span></div>' +
         '<div class="wk-alert" id="wkAlert" hidden></div>' +
+        '<div class="wk-flash" id="wkFlash" hidden></div>' +
         '<div class="wk-out" id="wkOut" hidden>خرجت من الدور — بص على الباقي</div>' +
         '<button class="wk-peek" id="wkPeek" type="button" data-wk="peek">تحت الطربيزة</button>' +
         '<div class="wk-panel" id="wkPanel"></div>' +
+        howHtml() +
       "</div>" +
       '<div class="wk-log" id="wkLog"></div>' +
       (ctx && ctx.chatHtml ? ctx.chatHtml() : "") +
       "</div>";
+  }
+
+  /* ملء الشاشة من جوه اللعبة: بنضغط زرار الصفحة لو موجود، وإلا بنطلبها
+     من المتصفح على طول. */
+  function wkFullscreen() {
+    var btn = document.getElementById("fsToggle");
+    if (btn) { btn.click(); return; }
+    var doc = document, root = doc.documentElement;
+    var on = doc.fullscreenElement || doc.webkitFullscreenElement;
+    try {
+      if (on) {
+        if (doc.exitFullscreen) doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+      } else if (root.requestFullscreen) root.requestFullscreen({ navigationUI: "hide" });
+      else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+    } catch (e) {}
   }
 
   function aliveLine(st) {
@@ -1291,6 +1521,18 @@
       }
       html += "</div>" + '<button class="wk-skip" data-wk="pass">مش عارف — عدّي</button></div>';
       return html;
+    }
+    if (me.silentAsk) {
+      var qh = '<div class="wk-accuse wk-quiet"><b>مين غمزلك؟</b>' +
+        '<p>انت نزّلت ورقتك ومحدش غمزلك. لو حاسس إن حد غمزك اختار اسمه — ومحدش هيعرف إنك اللي اخترت. لو مش متأكد عدّي.</p>' +
+        '<div class="wk-names">';
+      for (i = 0; i < st.seats.length; i++) {
+        id = st.seats[i];
+        if (id === ctx.meId) continue;
+        qh += '<button data-wk="saccuse" data-id="' + esc(id) + '">' + esc(ctx.name(id)) + "</button>";
+      }
+      qh += "</div>" + '<button class="wk-skip" data-wk="spass">عدّي</button></div>';
+      return qh;
     }
     if (me.canAct) {
       var cool = Date.now() < WK.coolUntil;
@@ -1342,8 +1584,23 @@
     }
     var pk = document.getElementById("wkPeek");
     if (pk && WK.scene) pk.classList.toggle("is-on", !!WK.scene.duck);
+    /* اللي بينزّل ورقته بيطلع في سطر واضح فوق الطربيزة، مش في اللوج بس */
+    var flashEl = document.getElementById("wkFlash");
+    if (flashEl) {
+      var ld = st.lastDown;
+      if (ld && ld.at && ld.at !== WK.lastDownAt) {
+        WK.lastDownAt = ld.at;
+        flashEl.textContent = (ctx.name(ld.id) || "لاعب") + " نزّل ورقته";
+        flashEl.hidden = false;
+        clearTimeout(WK.flashTimer);
+        WK.flashTimer = setTimeout(function () { flashEl.hidden = true; }, 3000);
+      }
+    }
     var lg = document.getElementById("wkLog");
-    if (lg) lg.innerHTML = (st.log || []).slice(-4).map(function (t) { return "<span>" + esc(t) + "</span>"; }).join("");
+    if (lg) lg.innerHTML = (st.log || []).slice(-5).map(function (t) {
+      var down = t.indexOf("نزّل ورقته") >= 0;
+      return '<span' + (down ? ' class="is-down"' : "") + ">" + esc(t) + "</span>";
+    }).join("");
   }
 
   function render(view, st, me, ctx) {
@@ -1368,6 +1625,13 @@
       sc.resize();
       requestAnimationFrame(loop);
       bindShell(WK.shell, ctx);
+      WK.lastDownAt = st.lastDown ? st.lastDown.at : 0;
+      var how = view.querySelector("#wkHow");
+      if (how) {
+        var seen = false;
+        try { seen = !!window.localStorage.getItem("lamh-wink-how"); } catch (e) {}
+        how.hidden = seen;
+      }
     }
     var nm = {}, q;
     for (q = 0; q < st.seats.length; q++) nm[st.seats[q]] = ctx.name(st.seats[q]);
@@ -1401,6 +1665,20 @@
       if (act === "pass") { ctx.send({ a: "pass" }); return; }
       if (act === "again") { if (ctx.restart) ctx.restart(); return; }
       if (act === "pickgame") { if (ctx.pickGame) ctx.pickGame(); return; }
+      if (act === "how") {
+        var hw = document.getElementById("wkHow");
+        if (hw) hw.hidden = false;
+        return;
+      }
+      if (act === "howclose") {
+        var hw2 = document.getElementById("wkHow");
+        if (hw2) hw2.hidden = true;
+        try { window.localStorage.setItem("lamh-wink-how", "1"); } catch (e) {}
+        return;
+      }
+      if (act === "fs") { wkFullscreen(); return; }
+      if (act === "saccuse") { ctx.send({ a: "saccuse", to: el.getAttribute("data-id") }); return; }
+      if (act === "spass") { ctx.send({ a: "spass" }); return; }
       if (act === "peek") {
         if (WK.scene) WK.scene.duck = !WK.scene.duck;
         el.classList.toggle("is-on", !!(WK.scene && WK.scene.duck));
